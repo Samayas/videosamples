@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Azure.Functions.Sdk/1.0.2">
+  <PropertyGroup Label="Globals">
+    <Configurations>Debug;Release</Configurations>
+  </PropertyGroup>
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Company>Samayas.eu</Company>
+    <Copyright>Samayas</Copyright>
+    <Authors>Samayas</Authors>
+    <Version Condition=" '$(BUILD_BUILDNUMBER)' == '' ">1.0.0-Development</Version>
+    <Version Condition=" '$(BUILD_BUILDNUMBER)' != '' ">$(ProjectVersionNumber)</Version>
+    <InformationalVersion Condition=" '$(BUILD_BUILDNUMBER)' == '' ">Development Build</InformationalVersion>
+    <InformationalVersion Condition=" '$(BUILD_BUILDNUMBER)' != '' ">Release Build - $(BUILD_BUILDNUMBER)</InformationalVersion>
+    <AssemblyName>Function</AssemblyName>
+    <RootNamespace>Function</RootNamespace>
+    <Description>Functions Access Logging.</Description>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <RepositoryType>git</RepositoryType>
+  </PropertyGroup>
+  <PropertyGroup>
+    <GeneratePackageOnBuild>False</GeneratePackageOnBuild>
+    <IsPackable>False</IsPackable>
+    <PackageId>Function</PackageId>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Azure.Storage.Blobs" Version="12.30.2" />
+    <PackageReference Include="Microsoft.Azure.Functions.Worker" Version="2.52.0" />
+    <PackageReference Include="Microsoft.Azure.Functions.Worker.Extensions.Http.AspNetCore" Version="2.1.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Update="host.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Update="local.settings.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>Never</CopyToPublishDirectory>
+    </None>
+  </ItemGroup>
+</Project>

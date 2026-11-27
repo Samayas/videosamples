@@ -1,0 +1,10 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
+    "FUNCTIONS_WORKER_RUNTIME": "dotnet-isolated",
+    "Samayas__iisLoggingBlobConnectionString": "UseDevelopmentStorage=true",
+    "Samayas__iisLoggingContainer": "http-access-logs",
+    "Samayas__iisLoggingSiteName": "video-samples-functions"
+  }
+}
