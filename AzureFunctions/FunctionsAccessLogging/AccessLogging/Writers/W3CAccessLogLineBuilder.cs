@@ -4,13 +4,14 @@ using System.Globalization;
 using System.Linq;
 using System.Net;
 
+using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 
 namespace Function.AccessLogging.Writers
 {
     public static class W3CAccessLogLineBuilder
     {
-        public const string FieldsDirective = "#Fields: date time cs-method cs-uri-stem sc-status time-taken cs(User-Agent) request-body-bytes originalIP cs-uri-query samayasID cs(Referer)";
+        public const string FieldsDirective = "#Fields: date time cs-method cs-uri-stem sc-status time-taken cs(User-Agent) request-body-bytes response-body-bytes originalIP cs-uri-query samayasID cs(Referer)";
         public const string BlobHeader = "#Version: 1.0\n" + FieldsDirective;
         public const string CookieSamayasId = "samayasID";
         public const string HeaderUserAgent = "User-Agent";
@@ -19,20 +20,22 @@ namespace Function.AccessLogging.Writers
         public const string HeaderXForwardedFor = "X-Forwarded-For";
         public const string StatusFailed = "500";
         public const string EmptyFieldValue = "-";
-        public static string BuildRecord(DateTime timestampUtc, string method, string uriStem, int? statusCode, long timeTakenMilliseconds, string userAgent, string requestBodyBytes, string clientIP, string uriQuery, string samayasId, string referer)
+        public static string BuildRecord(DateTime timestampUtc, string method, string uriStem, int? statusCode, long timeTakenMilliseconds, string userAgent, string requestBodyBytes, long? responseBodyBytes, string clientIP, string uriQuery, string samayasId, string referer)
         {
             string statusValue = statusCode.HasValue ? statusCode.Value.ToString(CultureInfo.InvariantCulture) : W3CAccessLogLineBuilder.EmptyFieldValue;
+            string responseBodyBytesValue = responseBodyBytes.HasValue ? responseBodyBytes.Value.ToString(CultureInfo.InvariantCulture) : W3CAccessLogLineBuilder.EmptyFieldValue;
 
             string dataLine = timestampUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " " +
                 timestampUtc.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + " " +
                 W3CAccessLogLineBuilder.FormatFieldValue(method) + " " +
-                W3CAccessLogLineBuilder.FormatFieldValue(uriStem) + " " +
+                W3CAccessLogLineBuilder.FormatUriFieldValue(uriStem) + " " +
                 statusValue + " " +
                 timeTakenMilliseconds.ToString(CultureInfo.InvariantCulture) + " " +
                 W3CAccessLogLineBuilder.FormatFieldValue(userAgent) + " " +
                 W3CAccessLogLineBuilder.FormatFieldValue(requestBodyBytes) + " " +
+                responseBodyBytesValue + " " +
                 W3CAccessLogLineBuilder.FormatFieldValue(clientIP) + " " +
-                W3CAccessLogLineBuilder.FormatFieldValue(uriQuery) + " " +
+                W3CAccessLogLineBuilder.FormatUriFieldValue(uriQuery) + " " +
                 W3CAccessLogLineBuilder.FormatFieldValue(samayasId) + " " +
                 W3CAccessLogLineBuilder.FormatFieldValue(referer);
 
@@ -61,6 +64,19 @@ namespace Function.AccessLogging.Writers
             }
 
             return W3CAccessLogLineBuilder.EmptyFieldValue;
+        }
+
+        public static IPAddress ResolveRemoteAddress(FunctionContext context)
+        {
+            try
+            {
+                return context.GetHttpContext()?.Connection.RemoteIpAddress;
+            }
+            catch (InvalidOperationException)
+            {
+                // Without ASP.NET Core integration the HTTP context feature is absent : there is no connection to read.
+                return null;
+            }
         }
 
         public static string ResolveClientIP(HttpRequestData request, IPAddress remoteAddress)
@@ -129,6 +145,36 @@ namespace Function.AccessLogging.Writers
             }
 
             return query;
+        }
+
+        public static string ExcludeQueryParameters(string uriQuery, IEnumerable<string> excludedParameters)
+        {
+            if ((uriQuery.Length == 0) || (excludedParameters.Any() == false))
+            {
+                return uriQuery;
+            }
+
+            IEnumerable<string> keptParameters = uriQuery.Split('&').Where(queryParameter => W3CAccessLogLineBuilder.IsExcludedQueryParameter(queryParameter, excludedParameters) == false);
+
+            return string.Join("&", keptParameters);
+        }
+
+        private static string FormatUriFieldValue(string value)
+        {
+            if (string.IsNullOrEmpty(value) == true)
+            {
+                return W3CAccessLogLineBuilder.EmptyFieldValue;
+            }
+
+            // The URI fields are unescaped first : a caller that percent-encoded a path arrives already escaped, and re-escaping it would log %252F.
+            return W3CAccessLogLineBuilder.FormatFieldValue(Uri.UnescapeDataString(value));
+        }
+
+        private static bool IsExcludedQueryParameter(string queryParameter, IEnumerable<string> excludedParameters)
+        {
+            string name = queryParameter.Split('=')[0];
+
+            return excludedParameters.Contains(name, StringComparer.OrdinalIgnoreCase);
         }
     }
 }

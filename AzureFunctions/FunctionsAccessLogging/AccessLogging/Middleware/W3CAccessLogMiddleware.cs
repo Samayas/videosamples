@@ -1,8 +1,9 @@
 using System;
 using System.Diagnostics;
-using System.Net;
+using System.IO;
 using System.Threading.Tasks;
 
+using Function.AccessLogging.Settings;
 using Function.AccessLogging.Writers;
 
 using Microsoft.AspNetCore.Http;
@@ -16,11 +17,13 @@ namespace Function.AccessLogging.Middleware
     public class W3CAccessLogMiddleware : IFunctionsWorkerMiddleware
     {
         private readonly AccessLogBlobWriter accessLogBlobWriter;
+        private readonly AccessLogSettings accessLogSettings;
         private readonly ILogger<W3CAccessLogMiddleware> logger;
 
-        public W3CAccessLogMiddleware(AccessLogBlobWriter accessLogBlobWriter, ILogger<W3CAccessLogMiddleware> logger)
+        public W3CAccessLogMiddleware(AccessLogBlobWriter accessLogBlobWriter, AccessLogSettings accessLogSettings, ILogger<W3CAccessLogMiddleware> logger)
         {
             this.accessLogBlobWriter = accessLogBlobWriter;
+            this.accessLogSettings = accessLogSettings;
             this.logger = logger;
         }
 
@@ -38,6 +41,17 @@ namespace Function.AccessLogging.Middleware
             Stopwatch stopwatch = Stopwatch.StartNew();
             bool failed = false;
 
+            HttpContext httpContext = this.ResolveHttpContext(context);
+            Stream originalResponseBody = null;
+            ResponseBodyCountingStream responseBodyCounter = null;
+
+            if (httpContext != null)
+            {
+                originalResponseBody = httpContext.Response.Body;
+                responseBodyCounter = new ResponseBodyCountingStream(originalResponseBody);
+                httpContext.Response.Body = responseBodyCounter;
+            }
+
             try
             {
                 await next(context).ConfigureAwait(false);
@@ -49,12 +63,17 @@ namespace Function.AccessLogging.Middleware
             }
             finally
             {
+                if (httpContext != null)
+                {
+                    httpContext.Response.Body = originalResponseBody;
+                }
+
                 stopwatch.Stop();
-                this.QueueRecord(context, request, startedUtc, stopwatch.ElapsedMilliseconds, failed);
+                this.QueueRecord(context, request, startedUtc, stopwatch.ElapsedMilliseconds, failed, responseBodyCounter?.BytesWritten);
             }
         }
-    
-        private void QueueRecord(FunctionContext context, HttpRequestData request, DateTime startedUtc, long timeTakenMilliseconds, bool failed)
+
+        private void QueueRecord(FunctionContext context, HttpRequestData request, DateTime startedUtc, long timeTakenMilliseconds, bool failed, long? responseBodyBytes)
         {
             try
             {
@@ -74,9 +93,9 @@ namespace Function.AccessLogging.Middleware
                 string referer = W3CAccessLogLineBuilder.ResolveHeaderValue(request, W3CAccessLogLineBuilder.HeaderReferer);
                 string samayasId = W3CAccessLogLineBuilder.ResolveSamayasId(request);
                 string requestBodyBytes = W3CAccessLogLineBuilder.ResolveRequestBodyBytes(request);
-                string clientIP = W3CAccessLogLineBuilder.ResolveClientIP(request, this.ResolveRemoteAddress(context));
-                string uriQuery = W3CAccessLogLineBuilder.ResolveUriQuery(request);
-                string record = W3CAccessLogLineBuilder.BuildRecord(startedUtc, request.Method, request.Url.AbsolutePath, statusCode, timeTakenMilliseconds, userAgent, requestBodyBytes, clientIP, uriQuery, samayasId, referer);
+                string clientIP = W3CAccessLogLineBuilder.ResolveClientIP(request, W3CAccessLogLineBuilder.ResolveRemoteAddress(context));
+                string uriQuery = W3CAccessLogLineBuilder.ExcludeQueryParameters(W3CAccessLogLineBuilder.ResolveUriQuery(request), this.accessLogSettings.ExcludedParameters);
+                string record = W3CAccessLogLineBuilder.BuildRecord(startedUtc, request.Method, request.Url.AbsolutePath, statusCode, timeTakenMilliseconds, userAgent, requestBodyBytes, responseBodyBytes, clientIP, uriQuery, samayasId, referer);
 
                 this.accessLogBlobWriter.TryEnqueue(startedUtc, record);
             }
@@ -86,18 +105,17 @@ namespace Function.AccessLogging.Middleware
             }
         }
 
-        private IPAddress ResolveRemoteAddress(FunctionContext context)
+        private HttpContext ResolveHttpContext(FunctionContext context)
         {
             try
             {
-                HttpContext httpContext = context.GetHttpContext();
-
-                return httpContext?.Connection.RemoteIpAddress;
+                return context.GetHttpContext();
             }
             catch (InvalidOperationException)
             {
+                // Without ASP.NET Core integration the HTTP context feature is absent : there is no response body to count.
                 return null;
             }
         }
-   }
+    }
 }
